@@ -1,0 +1,29 @@
+{
+  "name": "caderno",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private, local-first, open-source (AGPL-3.0-or-later) Markdown notes, tasks, and second brain integrated with Tailscale, Dita, and Ollama.",
+  "license": "AGPL-3.0-or-later",
+  "author": "Diego Barreto <https://github.com/BarretoDiego>",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev:server": "node --env-file-if-exists=.env --import tsx --watch server/src/index.ts",
+    "dev:web": "npm --workspace web run dev",
+    "build": "npm --workspace server run build && npm --workspace web run build",
+    "typecheck": "npm --workspace server run typecheck && npm --workspace web run typecheck && npm --prefix mobile run typecheck",
+    "test": "npm --workspace server run test",
+    "verify:vector": "npm --workspace server run verify:vector",
+    "lint:hygiene": "node scripts/check-hygiene.mjs",
+    "build:mobile": "npm --prefix mobile run build",
+    "test:web": "node --test web/test/pwa.e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}

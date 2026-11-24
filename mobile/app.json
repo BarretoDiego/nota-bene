@@ -1,0 +1,73 @@
+{
+  "expo": {
+    "name": "Caderno",
+    "slug": "caderno",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "caderno",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.barreto.caderno",
+      "infoPlist": {
+        "NSCameraUsageDescription": "A câmera é usada exclusivamente para ler o QR Code de Pareamento v2 com o seu servidor privado.",
+        "NSLocalNetworkUsageDescription": "Conecta ao seu Caderno pela rede local.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "10.0.0.0/8": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "100.64.0.0/10": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "127.0.0.0/8": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "169.254.0.0/16": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "172.16.0.0/12": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "192.168.0.0/16": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "fc00::/7": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "fe80::/10": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "::1": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            }
+          }
+        }
+      }
+    },
+    "android": {
+      "package": "dev.barreto.caderno",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
+    },
+    "extra": {
+      "license": "AGPL-3.0-or-later",
+      "repository": "https://github.com/BarretoDiego/caderno",
+      "demoModeDefault": false
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "recordAudioAndroid": false,
+          "cameraPermission": "A câmera é usada exclusivamente para ler o QR Code de Pareamento v2 com o seu servidor privado."
+        }
+      ],
+      "expo-secure-store",
+      "expo-asset"
+    ]
+  }
+}

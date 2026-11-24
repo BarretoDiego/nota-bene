@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["CadernoTLSModule"] },
+  "android": { "modules": ["dev.barreto.caderno.tls.CadernoTLSModule"] }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Caderno — Segundo Cérebro Local-First",
+  "short_name": "Caderno",
+  "description": "Notas Markdown, tarefas e segundo cérebro privado integrado à Tailscale, Dita e Ollama.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf8f4",
+  "theme_color": "#b45309",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
