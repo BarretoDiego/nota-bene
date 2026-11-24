@@ -1,0 +1,16 @@
+# CADERNO_HTTPS_HOST: FQDN resolvido para CADERNO_MESH_IP no DNS privado.
+# CADERNO_MESH_IP: IPv4 da interface mesh do Hub, conforme tailscale ip -4.
+# Use certificados emitidos via DNS-01 (Let's Encrypt), com paths legíveis pelo Caddy.
+# Em instalações com o módulo do provedor DNS, pode-se substituir tls cert key por
+# um bloco tls { dns <provedor> ... } para renovar automaticamente pelo Caddy.
+{
+	auto_https disable_redirects
+}
+
+https://{$CADERNO_HTTPS_HOST}:8530 {
+	bind {$CADERNO_MESH_IP}
+	tls {$CADERNO_TLS_CERT} {$CADERNO_TLS_KEY}
+	reverse_proxy 127.0.0.1:4530 {
+		flush_interval -1
+	}
+}

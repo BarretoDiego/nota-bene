@@ -1,0 +1,22 @@
+services:
+  caderno:
+    build: .
+    # Linux Homelab. Keeps the Hub on host loopback and reaches host Ollama on loopback.
+    network_mode: host
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CADERNO_DATA_DIR: /var/lib/caderno
+      CADERNO_PORT: "4530"
+    volumes:
+      - caderno-data:/var/lib/caderno
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4530/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 12s
+      retries: 3
+
+volumes:
+  caderno-data:
