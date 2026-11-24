@@ -1,0 +1,30 @@
+[
+  {
+    "file": "notas-rapidas.png",
+    "feature": "Notas rápidas",
+    "platform": "Web",
+    "alt": "Caderno Web com Plano da horta fixado, três cartões de notas e filtros por caderno e tag",
+    "caption": "A caixa de entrada exibe notas Markdown de uma horta fictícia. A nota fixada fica acima dos demais cartões."
+  },
+  {
+    "file": "editor-markdown-backlinks.png",
+    "feature": "Markdown e backlinks",
+    "platform": "Web",
+    "alt": "Plano da horta em modo Leitura com checklist, link para Guia de irrigação e backlink do Caderno de observações",
+    "caption": "O editor renderiza o Markdown, mostra as tarefas da nota e indica quais outras notas apontam para ela."
+  },
+  {
+    "file": "tarefas-hoje.png",
+    "feature": "Tarefas e prazos",
+    "platform": "Web",
+    "alt": "Painel de tarefas dividido em Hoje, Próximas e Sem Prazo e Concluídas",
+    "caption": "As tarefas vêm das notas. Separar vasos pequenos aparece entre as concluídas após ser marcada durante a captura."
+  },
+  {
+    "file": "busca-fallback-fts5.png",
+    "feature": "Busca e fallback FTS5",
+    "platform": "Web",
+    "alt": "Busca por irrigação e pergunta sobre rega com trechos das notas e links de referência",
+    "caption": "A busca encontra as notas no índice SQLite. Com o Ollama desativado, a pergunta retorna trechos citados via FTS5."
+  }
+]

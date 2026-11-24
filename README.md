@@ -76,6 +76,47 @@ docker compose config --quiet
 
 A CI valida os builds e o protocolo. A publicação da imagem e as builds assinadas EAS usam workflows separados. Para o EAS, vincule o projeto no diretório `mobile/`, configure as credenciais de assinatura e forneça `EXPO_TOKEN` no ambiente GitHub `mobile-release`.
 
+## Caderno em uso
+
+As capturas mostram a PWA em execução com notas sintéticas de uma horta comunitária, em uma aba isolada do T3 Code com viewport de 1440 × 900.
+
+### Notas rápidas
+
+![Caderno Web com Plano da horta fixado, três cartões de notas e filtros por caderno e tag](docs/screenshots/notas-rapidas.png)
+
+A caixa de entrada exibe notas Markdown de uma horta fictícia. A nota fixada fica acima dos demais cartões.
+
+### Markdown e backlinks
+
+![Plano da horta em modo Leitura com checklist, link para Guia de irrigação e backlink do Caderno de observações](docs/screenshots/editor-markdown-backlinks.png)
+
+O editor renderiza o Markdown, mostra as tarefas da nota e indica quais outras notas apontam para ela.
+
+### Tarefas e prazos
+
+![Painel de tarefas dividido em Hoje, Próximas e Sem Prazo e Concluídas](docs/screenshots/tarefas-hoje.png)
+
+As tarefas vêm das notas. Separar vasos pequenos aparece entre as concluídas após ser marcada durante a captura.
+
+### Busca e fallback FTS5
+
+![Busca por irrigação e pergunta sobre rega com trechos das notas e links de referência](docs/screenshots/busca-fallback-fts5.png)
+
+A busca encontra as notas no índice SQLite. Com o Ollama desativado, a pergunta retorna trechos citados via FTS5.
+
+### Como reproduzir
+
+Build capturado do commit `7c8ac3b2557ec76cce04e86df1d9b09192dee21a`, com o bundle web `index-DVMvMX4l.js`.
+
+1. Execute `npm ci`, `npm run build` e `node scripts/screenshots-fixture.mjs` na raiz do Caderno. O script cria um vault temporário e escuta em uma porta livre de loopback.
+2. Abra a URL que o script imprime em uma aba isolada e escolha **Conectar ao Hub Local**. A tela inicial mostra as notas rápidas.
+3. Abra **Plano da horta** e selecione **Leitura**. Abra **Tarefas / Hoje** e marque **Separar vasos pequenos**.
+4. Busque **irrigação**, pergunte **Quando devo regar as mudas?** e confira a resposta por trechos citados. Encerre o script para remover o vault temporário.
+
+O [manifesto das imagens](docs/screenshots/manifest.json) é a fonte para o Portal, em `apps/caderno/docs/screenshots/manifest.json` a partir da raiz da Suite.
+
+Capturas pendentes incluem o app nativo iOS e Android, pareamento em dois aparelhos, compartilhamento entre dono e amigo, envio pelo Dita e busca semântica e resposta gerada com Ollama ativo.
+
 ## Licença e Atribuição
 
 Copyright © 2026 **Diego Barreto** (<https://github.com/BarretoDiego>).
