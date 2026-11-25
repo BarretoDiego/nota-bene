@@ -716,7 +716,17 @@ export async function createCadernoApp(
       tags?: string[];
       autoExtractTasks?: boolean;
     };
-    const rawText = (body.text ?? body.transcript ?? "").trim();
+    const text = body.text ?? body.transcript ?? "";
+    if (
+      typeof text !== "string" ||
+      (body.title !== undefined && typeof body.title !== "string") ||
+      (body.notebookId !== undefined && typeof body.notebookId !== "string") ||
+      (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string"))) ||
+      (body.autoExtractTasks !== undefined && typeof body.autoExtractTasks !== "boolean")
+    ) {
+      return reply.code(400).send({ error: "invalid_input", message: "Campos de captura inválidos" });
+    }
+    const rawText = text.trim();
     if (!rawText) {
       return reply
         .code(400)

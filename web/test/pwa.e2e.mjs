@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import test from "node:test";
 import { chromium } from "playwright";
 import { createCadernoApp } from "../../server/dist/app.js";
@@ -74,6 +76,46 @@ test("PWA registra o shell, edita offline e sincroniza a alteração em outro na
   } finally {
     await browser?.close();
     await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("VITE_DEMO_MODE=1 abre a demonstração offline sem chamar a API do Hub", { timeout: 30_000 }, async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "caderno-pwa-demo-"));
+  let app;
+  let browser;
+  try {
+    const webDistDir = join(dataDir, "web");
+    await promisify(execFile)("npm", ["exec", "--", "vite", "build", "--outDir", webDistDir], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env: { ...process.env, VITE_DEMO_MODE: "1" },
+    });
+    app = await createCadernoApp({
+      dataDir,
+      webDistDir,
+      ollama: { enabled: false, url: "http://127.0.0.1:11434", embedModel: "", chatModel: "", timeoutMs: 500 },
+    });
+    const address = await app.app.listen({ host: "127.0.0.1", port: 0 });
+    browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const calls = [];
+    await context.route("**/v1/**", (route) => {
+      calls.push(route.request().url());
+      return route.abort();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(address);
+    await page.getByRole("heading", { name: "Bem-vindo ao Caderno" }).waitFor();
+    const capture = page.getByPlaceholder(/Criar uma nota rápida/);
+    await context.setOffline(true);
+    await capture.fill("Registro da demonstração #offline");
+    await page.getByRole("button", { name: /Salvar na Caixa de Entrada/ }).click();
+    await page.getByRole("heading", { name: "Registro da demonstração" }).waitFor();
+    assert.deepEqual(calls, []);
+  } finally {
+    await browser?.close();
+    await app?.close();
     await rm(dataDir, { recursive: true, force: true });
   }
 });
