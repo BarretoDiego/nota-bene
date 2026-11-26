@@ -1,0 +1,172 @@
+package hub
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Port          string
+	DataDir       string
+	OllamaURL     string
+	OllamaEnabled bool
+	OllamaTimeout time.Duration
+}
+
+func ConfigFromEnv() Config {
+	timeout, err := strconv.Atoi(env("OLLAMA_TIMEOUT_MS", "8000"))
+	if err != nil || timeout <= 0 {
+		timeout = 8000
+	}
+	enabled := strings.ToLower(env("OLLAMA_ENABLED", "true"))
+	return Config{
+		Port:          env("CADERNO_PORT", "4530"),
+		DataDir:       env("CADERNO_DATA_DIR", "./data"),
+		OllamaURL:     strings.TrimRight(env("OLLAMA_URL", "http://127.0.0.1:11434"), "/"),
+		OllamaEnabled: enabled != "false" && enabled != "0",
+		OllamaTimeout: time.Duration(timeout) * time.Millisecond,
+	}
+}
+
+func env(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok {
+		return value
+	}
+	return fallback
+}
+
+type handler struct {
+	store         *store
+	devicesFile   string
+	ollamaEnabled bool
+}
+
+func New(ctx context.Context, config Config) (http.Handler, func() error, error) {
+	s, err := openStore(ctx, config.DataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	app := &handler{s, filepath.Join(config.DataDir, "devices.json"), config.OllamaEnabled}
+	start := time.Now()
+	client := &http.Client{Timeout: min(config.OllamaTimeout, 2500*time.Millisecond)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		available := false
+		if config.OllamaEnabled {
+			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, config.OllamaURL+"/api/tags", nil)
+			if err == nil {
+				res, err := client.Do(req)
+				if err == nil {
+					available = res.StatusCode >= 200 && res.StatusCode < 300
+					res.Body.Close()
+				}
+			}
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "app": "caderno", "version": "0.1.0",
+			"uptimeSec": int(time.Since(start).Round(time.Second) / time.Second), "ollamaAvailable": available})
+	})
+	mux.HandleFunc("GET /v1/notebooks", app.auth(func(w http.ResponseWriter, r *http.Request, a actor) error {
+		notebooks, err := s.listNotebooks(r.Context(), a)
+		if err == nil {
+			writeJSON(w, 200, map[string]any{"notebooks": notebooks})
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /v1/notes", app.auth(app.listNotes))
+	mux.HandleFunc("GET /v1/notes/{id}", app.auth(app.getNote))
+	mux.HandleFunc("GET /v1/sync/changes", app.auth(app.changes))
+	mux.HandleFunc("GET /v1/tags", app.auth(app.listTags))
+	mux.HandleFunc("GET /v1/tasks", app.auth(app.listTasks))
+	mux.HandleFunc("GET /v1/attachments/{id}", app.auth(app.download))
+	mux.HandleFunc("GET /v1/shares", app.auth(app.listShares))
+	mux.HandleFunc("GET /v1/search", app.auth(app.search))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Pair-Secret")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}), s.db.Close, nil
+}
+
+func (h *handler) auth(next func(http.ResponseWriter, *http.Request, actor) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		var a actor
+		if len(header) >= 7 && strings.EqualFold(header[:7], "Bearer ") {
+			a = h.authenticate(strings.TrimSpace(header[7:]))
+		}
+		if a.Role == "" {
+			writeJSON(w, 401, map[string]any{"error": "unauthorized", "message": "Token de aparelho ausente ou inválido"})
+			return
+		}
+		if err := next(w, r, a); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeJSON(w, 404, map[string]any{"error": "not_found"})
+				return
+			}
+			log.Printf("Nota Bene request failed: %v", err)
+			writeJSON(w, 500, map[string]any{"error": "internal_error"})
+		}
+	}
+}
+
+func (h *handler) authenticate(token string) actor {
+	if len(token) < 32 {
+		return actor{}
+	}
+	raw, err := os.ReadFile(h.devicesFile)
+	if err != nil {
+		return actor{}
+	}
+	var paired struct {
+		Devices []struct {
+			ID        string `json:"id"`
+			Role      string `json:"role"`
+			TokenHash string `json:"tokenHash"`
+		} `json:"devices"`
+	}
+	if json.Unmarshal(raw, &paired) != nil {
+		return actor{}
+	}
+	hash := sha256.Sum256([]byte(token))
+	for _, device := range paired.Devices {
+		if device.ID == "" || (device.Role != "owner" && device.Role != "friend") {
+			continue
+		}
+		expected, err := hex.DecodeString(device.TokenHash)
+		if err == nil && subtle.ConstantTimeCompare(hash[:], expected) == 1 {
+			return actor{ID: device.ID, Role: device.Role}
+		}
+	}
+	return actor{}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		log.Printf("Nota Bene JSON response: %v", err)
+	}
+}
