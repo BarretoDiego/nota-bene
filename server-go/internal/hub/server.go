@@ -88,7 +88,7 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	if len(config.PublicURLs) == 0 {
 		config.PublicURLs = discoverMesh(ctx)
 	}
-	app := &handler{pairing: pair, done: ctx.Done(), events: eventBus{listeners: make(map[chan event]actor)}, store: s, devicesFile: devicesFile, semantic: &semanticEngine{store: s, client: &http.Client{}, config: config}, bodyLimit: config.BodyLimit, maxAttachmentBytes: config.MaxAttachmentBytes}
+	app := &handler{pairing: pair, done: ctx.Done(), events: eventBus{listeners: make(map[*subscription]struct{})}, store: s, devicesFile: devicesFile, semantic: &semanticEngine{store: s, client: &http.Client{}, config: config}, bodyLimit: config.BodyLimit, maxAttachmentBytes: config.MaxAttachmentBytes}
 	start := time.Now()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", staticWeb(config.WebDistDir))

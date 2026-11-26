@@ -248,7 +248,9 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
     assert.equal(bootstrap.status, 200);
     const localDevice = await bootstrap.json();
     assert.equal((await authorized(origin, "/v1/pair", "GET", undefined, localDevice)).body.role, "owner");
+    const revokedStream = await eventStream(origin, delivered);
     assert.equal((await authorized(origin, `/v1/admin/devices/${delivered.deviceId}`, "DELETE")).status, 200);
+    assert.equal(await revokedStream.text(), "");
     assert.equal((await authorized(origin, "/v1/pair", "GET", undefined, delivered)).status, 401);
 
     const recovered = await authorized(origin, "/v1/sync/push", "POST", pending);

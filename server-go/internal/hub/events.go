@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/barretodiego/caderno/server-go/internal/pairing"
 )
 
 type event struct {
@@ -20,19 +23,25 @@ type event struct {
 	Audience       string `json:"-"`
 }
 
-type eventBus struct {
-	mu        sync.Mutex
-	listeners map[chan event]actor
+type subscription struct {
+	queue  chan event
+	done   chan struct{}
+	device actor
 }
 
-func (b *eventBus) subscribe(a actor) (chan event, func()) {
-	queue := make(chan event, 32)
+type eventBus struct {
+	mu        sync.Mutex
+	listeners map[*subscription]struct{}
+}
+
+func (b *eventBus) subscribe(a actor) (*subscription, func()) {
+	client := &subscription{queue: make(chan event, 32), done: make(chan struct{}), device: a}
 	b.mu.Lock()
-	b.listeners[queue] = a
+	b.listeners[client] = struct{}{}
 	b.mu.Unlock()
-	return queue, func() {
+	return client, func() {
 		b.mu.Lock()
-		delete(b.listeners, queue)
+		delete(b.listeners, client)
 		b.mu.Unlock()
 	}
 }
@@ -40,13 +49,13 @@ func (b *eventBus) subscribe(a actor) (chan event, func()) {
 func (b *eventBus) publish(e event) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for queue := range b.listeners {
+	for client := range b.listeners {
 		select {
-		case queue <- e:
+		case client.queue <- e:
 		default:
 			// A reconnect gets a fresh delta rather than holding every writer.
-			delete(b.listeners, queue)
-			close(queue)
+			delete(b.listeners, client)
+			close(client.done)
 		}
 	}
 }
@@ -54,10 +63,10 @@ func (b *eventBus) publish(e event) {
 func (b *eventBus) disconnect(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for queue, a := range b.listeners {
-		if a.ID == id {
-			delete(b.listeners, queue)
-			close(queue)
+	for client := range b.listeners {
+		if client.device.ID == id {
+			delete(b.listeners, client)
+			close(client.done)
 		}
 	}
 }
@@ -126,8 +135,13 @@ func sendEvent(w http.ResponseWriter, controller *http.ResponseController, e eve
 
 func (h *handler) subscribe(w http.ResponseWriter, r *http.Request, a actor) error {
 	single := r.URL.Query().Get("wait") == "1"
-	queue, release := h.events.subscribe(a)
+	client, release := h.events.subscribe(a)
 	defer release()
+	// Register first so a concurrent revocation always owns an open stream.
+	if !slices.ContainsFunc(h.pairing.Devices(), func(device pairing.PairedDevice) bool { return device.ID == a.ID }) {
+		writeJSON(w, 401, map[string]any{"error": "unauthorized", "message": "Token de aparelho ausente ou inválido"})
+		return nil
+	}
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
@@ -148,6 +162,8 @@ func (h *handler) subscribe(w http.ResponseWriter, r *http.Request, a actor) err
 		select {
 		case <-r.Context().Done():
 			return nil
+		case <-client.done:
+			return nil
 		case <-h.done:
 			return nil
 		case <-ping.C:
@@ -160,9 +176,11 @@ func (h *handler) subscribe(w http.ResponseWriter, r *http.Request, a actor) err
 				return nil
 			}
 			_ = controller.SetWriteDeadline(time.Time{})
-		case e, ok := <-queue:
-			if !ok {
+		case e := <-client.queue:
+			select {
+			case <-client.done:
 				return nil
+			default:
 			}
 			if !h.seesEvent(r.Context(), a, e) {
 				continue
