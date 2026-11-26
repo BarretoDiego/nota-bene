@@ -22,8 +22,7 @@ CADERNO_DATA_DIR=/caminho/para/copia-do-data CADERNO_PORT=0 OLLAMA_ENABLED=false
 ```
 
 O log mostra a porta selecionada para o listener local. A configuração normal
-do Hub ainda usa o servidor Node. A PWA compilada e a reindexação do vault já estão ligadas ao candidato.
-O corte depende da paridade em pareamento, descoberta e integração semântica
+do Hub ainda usa o servidor Node. O Hub liga PWA, reindexação, pareamento, descoberta e integração semântica
 com Ollama. Use apenas uma instância por
 diretório durante a migração e conclua o reprocessamento dos arquivos antes
 de reabrir a cópia no servidor Node.

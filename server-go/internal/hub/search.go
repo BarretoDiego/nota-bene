@@ -30,21 +30,15 @@ func (h *handler) search(w http.ResponseWriter, r *http.Request, a actor) error 
 		return nil
 	}
 	limit = min(max(1, limit), 50)
-	hits, err := h.store.searchFTS(r.Context(), a, raw, query.Get("notebookId"), query.Get("tag"), int(limit))
-	if err != nil {
-		return err
+	mode := query.Get("mode")
+	if mode != "fts" && mode != "semantic" {
+		mode = "hybrid"
 	}
-	status := "disabled"
-	fallback := query.Get("mode") != "fts" && strings.TrimSpace(raw) != ""
-	if h.ollamaEnabled {
-		status = "ok"
-		if fallback {
-			status = "unavailable"
-		}
+	response, err := h.semantic.search(r.Context(), a, raw, mode, query.Get("notebookId"), query.Get("tag"), int(limit))
+	if err == nil {
+		writeJSON(w, 200, response)
 	}
-	writeJSON(w, 200, map[string]any{"query": raw, "modeUsed": "fts", "semanticStatus": status,
-		"fallback": fallback, "hits": hits})
-	return nil
+	return err
 }
 
 func (s *store) searchFTS(ctx context.Context, a actor, raw, notebookID, tag string, limit int) ([]searchHit, error) {
@@ -83,7 +77,7 @@ func (s *store) searchFTS(ctx context.Context, a actor, raw, notebookID, tag str
 				Allowed bool
 			}
 			params := append(slices.Clone(acl), strings.Join(quoted, joiner))
-			params = append(append(params, args...), limit*2)
+			params = append(append(params, args...), limit)
 			rows, err := collect(ctx, s.db, func(row scanner) (ranked, error) {
 				var item ranked
 				n, err := scanNote(extendedScanner{row, []any{&item.Snippet, &item.Allowed}})

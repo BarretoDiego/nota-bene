@@ -2,10 +2,7 @@ package hub
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -15,9 +12,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/barretodiego/caderno/server-go/internal/pairing"
 )
 
 type Config struct {
+	OllamaEmbedModel   string
+	OllamaChatModel    string
+	ServerName         string
+	PublicURLs         []string
+	LanFingerprint     string
 	WebDistDir         string
 	Port               string
 	DataDir            string
@@ -36,6 +40,11 @@ func ConfigFromEnv() Config {
 	maxMB, _ := strconv.ParseFloat(env("CADERNO_MAX_ATTACHMENT_MB", "25"), 64)
 	enabled := strings.ToLower(env("OLLAMA_ENABLED", "true"))
 	return Config{
+		OllamaEmbedModel:   env("OLLAMA_EMBED_MODEL", "nomic-embed-text"),
+		OllamaChatModel:    env("OLLAMA_CHAT_MODEL", "llama3.2:3b"),
+		ServerName:         env("CADERNO_SERVER_NAME", "Caderno Hub"),
+		PublicURLs:         splitURLs(os.Getenv("CADERNO_PUBLIC_URLS")),
+		LanFingerprint:     strings.TrimSpace(os.Getenv("CADERNO_LAN_FINGERPRINT")),
 		WebDistDir:         env("CADERNO_WEB_DIST_DIR", defaultWebDir()),
 		MaxAttachmentBytes: int64(max(maxMB, 1) * 1024 * 1024),
 		BodyLimit:          max(int64(max(maxMB, 1)*1.4*1024*1024), 16*1024*1024),
@@ -55,12 +64,13 @@ func env(key, fallback string) string {
 }
 
 type handler struct {
+	pairing            *pairing.Server
 	done               <-chan struct{}
 	events             eventBus
 	maxAttachmentBytes int64
 	store              *store
 	devicesFile        string
-	ollamaEnabled      bool
+	semantic           *semanticEngine
 	bodyLimit          int64
 }
 
@@ -69,23 +79,22 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	app := &handler{done: ctx.Done(), events: eventBus{listeners: make(map[chan event]actor)}, store: s, devicesFile: filepath.Join(config.DataDir, "devices.json"), ollamaEnabled: config.OllamaEnabled, bodyLimit: config.BodyLimit, maxAttachmentBytes: config.MaxAttachmentBytes}
+	devicesFile := filepath.Join(s.dataDir, "devices.json")
+	pair, err := pairing.NewServer(pairing.ServerOptions{DevicesFile: devicesFile})
+	if err != nil {
+		s.db.Close()
+		return nil, nil, err
+	}
+	if len(config.PublicURLs) == 0 {
+		config.PublicURLs = discoverMesh(ctx)
+	}
+	app := &handler{pairing: pair, done: ctx.Done(), events: eventBus{listeners: make(map[chan event]actor)}, store: s, devicesFile: devicesFile, semantic: &semanticEngine{store: s, client: &http.Client{}, config: config}, bodyLimit: config.BodyLimit, maxAttachmentBytes: config.MaxAttachmentBytes}
 	start := time.Now()
-	client := &http.Client{Timeout: min(config.OllamaTimeout, 2500*time.Millisecond)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", staticWeb(config.WebDistDir))
+	app.setupPairing(mux, config)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		available := false
-		if config.OllamaEnabled {
-			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, config.OllamaURL+"/api/tags", nil)
-			if err == nil {
-				res, err := client.Do(req)
-				if err == nil {
-					available = res.StatusCode >= 200 && res.StatusCode < 300
-					res.Body.Close()
-				}
-			}
-		}
+		available := app.semantic.health(r.Context())
 		writeJSON(w, 200, map[string]any{"ok": true, "app": "caderno", "version": "0.1.0",
 			"uptimeSec": int(time.Since(start).Round(time.Second) / time.Second), "ollamaAvailable": available})
 	})
@@ -113,6 +122,7 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	mux.HandleFunc("DELETE /v1/shares/{id}", app.auth(app.revokeShare))
 	mux.HandleFunc("POST /v1/notes/{id}/attachments", app.auth(app.addAttachment))
 	mux.HandleFunc("GET /v1/search", app.auth(app.search))
+	mux.HandleFunc("POST /v1/ai/ask", app.auth(app.ask))
 	mux.HandleFunc("GET /v1/events", app.auth(app.subscribe))
 	mux.HandleFunc("POST /v1/admin/reindex", app.requireAdmin(app.reindex))
 	mux.HandleFunc("POST /v1/capture/voice", app.auth(func(w http.ResponseWriter, r *http.Request, a actor) error {
@@ -174,32 +184,21 @@ func (h *handler) authenticate(token string) actor {
 	if len(token) < 32 {
 		return actor{}
 	}
-	raw, err := os.ReadFile(h.devicesFile)
-	if err != nil {
+	device := h.pairing.AuthenticateToken(token)
+	if device == nil {
 		return actor{}
 	}
-	var paired struct {
-		Devices []struct {
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			Role      string `json:"role"`
-			TokenHash string `json:"tokenHash"`
-		} `json:"devices"`
-	}
-	if json.Unmarshal(raw, &paired) != nil {
-		return actor{}
-	}
-	hash := sha256.Sum256([]byte(token))
-	for _, device := range paired.Devices {
-		if device.ID == "" || (device.Role != "owner" && device.Role != "friend") {
-			continue
-		}
-		expected, err := hex.DecodeString(device.TokenHash)
-		if err == nil && subtle.ConstantTimeCompare(hash[:], expected) == 1 {
-			return actor{ID: device.ID, Role: device.Role, Name: device.Name}
+	return actor{ID: device.ID, Role: string(device.Role), Name: device.Name, User: device.User}
+}
+
+func splitURLs(raw string) []string {
+	out := []string{}
+	for _, part := range strings.Split(raw, ",") {
+		if cleaned := strings.TrimSpace(part); cleaned != "" {
+			out = append(out, cleaned)
 		}
 	}
-	return actor{}
+	return out
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

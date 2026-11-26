@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCadernoApp } from "../../server/src/app.ts";
 import { parseCaptureInput } from "../../server/src/capture.ts";
+import { computeVerificationCode } from "../../server/src/pairing.ts";
 
 test("Go reads a legacy SQLite vault and serves the same authorized resources", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "nota-bene-go-"));
@@ -66,9 +68,9 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
   }
   const vaultFile = join(dir, "vault", shared.filePath);
   const markdown = readFileSync(vaultFile);
-  const withCandidate = async (validate) => {
+  const withCandidate = async (validate, overrides = {}) => {
     const child = spawn(bin, [], {
-      env: { ...process.env, CADERNO_DATA_DIR: dir, CADERNO_PORT: "0", OLLAMA_ENABLED: "false", CADERNO_WEB_DIST_DIR: web },
+      env: { ...process.env, CADERNO_DATA_DIR: dir, CADERNO_PORT: "0", OLLAMA_ENABLED: "false", CADERNO_WEB_DIST_DIR: web, CADERNO_PUBLIC_URLS: "https://synthetic.example:8530", ...overrides },
     });
     const exit = once(child, "exit");
     try {
@@ -203,6 +205,52 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
   });
 
   await withCandidate(async (origin) => {
+    const discovery = await (await fetch(origin + "/.well-known/suite-service.json")).json();
+    assert.equal(discovery.suite, "selfstream");
+    assert.equal(discovery.app, "nota-bene");
+    assert.equal((await fetch(origin + discovery.healthPath)).status, 200);
+
+    const privateRoute = await authorized(origin, "/v1/admin/pair/secret", "POST", {
+      urls: ["https://192.168.1.97:8530"],
+    });
+    assert.equal(privateRoute.body.uri, null);
+    const invitation = await authorized(origin, "/v1/admin/pair/secret", "POST", {
+      urls: ["https://hub.mesh.example:8530/"],
+    });
+    assert.equal(invitation.status, 200);
+    const requestURI = new URL(invitation.body.uri);
+    assert.equal(requestURI.protocol, "caderno:");
+    assert.equal(requestURI.searchParams.get("url"), "https://hub.mesh.example:8530");
+    assert.equal(requestURI.searchParams.get("pair"), invitation.body.secret);
+    assert.match(invitation.body.qrDataUrl, /^data:image\/png;base64,iVBORw0KGgo/);
+    const nonce = "0123456789abcdef";
+    const claim = await authorized(origin, "/v1/pair/claim", "POST", {
+      secret: invitation.body.secret, nonce, device: "Par de teste", platform: "android",
+    });
+    assert.equal(claim.status, 202);
+    assert.equal(Number(claim.body.code), Number(computeVerificationCode(invitation.body.secret, nonce)));
+    const approved = await authorized(origin, `/v1/admin/pair/approve/${claim.body.requestId}`, "POST", { role: "friend" });
+    assert.equal(approved.status, 200);
+    const poll = async (method, suffix) => fetch(origin + `/v1/pair/claim/${claim.body.requestId}` + suffix, {
+      method, headers: { "X-Pair-Secret": invitation.body.secret },
+    });
+    const delivered = await (await poll("GET", "")).json();
+    assert.equal(delivered.status, "approved");
+    assert.equal((await authorized(origin, "/v1/pair", "GET", undefined, delivered)).body.role, "friend");
+    assert.equal((await poll("POST", "/ack")).status, 200);
+    assert.equal((await (await poll("GET", "")).json()).token, undefined);
+    assert.equal(readFileSync(join(dir, "devices.json"), "utf8").includes(delivered.token), false);
+    const blockedBootstrap = await fetch(origin + "/v1/admin/bootstrap-local", {
+      method: "POST", headers: { "X-Forwarded-For": "192.0.2.12" },
+    });
+    assert.equal(blockedBootstrap.status, 403);
+    const bootstrap = await fetch(origin + "/v1/admin/bootstrap-local", { method: "POST" });
+    assert.equal(bootstrap.status, 200);
+    const localDevice = await bootstrap.json();
+    assert.equal((await authorized(origin, "/v1/pair", "GET", undefined, localDevice)).body.role, "owner");
+    assert.equal((await authorized(origin, `/v1/admin/devices/${delivered.deviceId}`, "DELETE")).status, 200);
+    assert.equal((await authorized(origin, "/v1/pair", "GET", undefined, delivered)).status, 401);
+
     const recovered = await authorized(origin, "/v1/sync/push", "POST", pending);
     assert.equal(recovered.status, 200);
     const n = recovered.body.results[0].note;
@@ -232,6 +280,57 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
     const changes = await authorized(origin, `/v1/sync/changes?since=${n.seq}`);
     assert.equal(changes.body.changes.find((change) => change.id === n.id).version, 2);
   });
+
+
+  const modelInputs = [];
+  let unavailable = false;
+  const ollamaMock = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const payload = body ? JSON.parse(body) : {};
+    modelInputs.push({ url: req.url, payload });
+    res.setHeader("Content-Type", "application/json");
+    if (unavailable || req.url === "/api/embed") {
+      res.statusCode = 503;
+      return res.end("{}");
+    }
+    if (req.url === "/api/tags") return res.end(JSON.stringify({ models: [] }));
+    if (req.url === "/api/embeddings") return res.end(JSON.stringify({ embedding: [1, 2, 3] }));
+    if (req.url === "/api/chat") {
+      return res.end(JSON.stringify({ message: { content: "Resposta do Ollama de teste." } }));
+    }
+    res.statusCode = 404;
+    res.end("{}");
+  });
+  ollamaMock.listen(0, "127.0.0.1");
+  await once(ollamaMock, "listening");
+  try {
+    await withCandidate(async (origin) => {
+      let reply = await authorized(origin, "/v1/search?q=caf%C3%A9&mode=hybrid", "GET", undefined, friend);
+      assert.equal(reply.body.modeUsed, "hybrid");
+      assert.equal(reply.body.fallback, false);
+      assert.deepEqual(reply.body.hits.find(({ note }) => note.id === shared.id)?.matchedBy, ["fts", "semantic"]);
+      assert.ok(reply.body.hits.every(({ note }) => note.id !== hidden.id));
+      reply = await authorized(origin, "/v1/ai/ask", "POST", { question: "café" }, friend);
+      assert.equal(reply.body.mode, "ollama-rag");
+      assert.equal(reply.body.answer, "Resposta do Ollama de teste.");
+      assert.ok(reply.body.citations.every(({ noteId }) => noteId !== hidden.id));
+      const chat = modelInputs.find(({ url }) => url === "/api/chat");
+      assert.ok(chat.payload.messages[1].content.includes("Café"));
+      assert.ok(!chat.payload.messages[1].content.includes("privado"));
+      assert.equal((await (await fetch(origin + "/healthz")).json()).ollamaAvailable, true);
+      unavailable = true;
+      reply = await authorized(origin, "/v1/search?q=caf%C3%A9", "GET", undefined, friend);
+      assert.equal(reply.body.semanticStatus, "unavailable");
+      assert.equal(reply.body.fallback, true);
+      assert.ok(reply.body.hits.length > 0);
+      reply = await authorized(origin, "/v1/ai/ask", "POST", { question: "café" }, friend);
+      assert.equal(reply.body.mode, "extractive-fallback");
+      assert.ok(reply.body.citations.length > 0);
+    }, { OLLAMA_ENABLED: "true", OLLAMA_URL: `http://127.0.0.1:${ollamaMock.address().port}` });
+  } finally {
+    await new Promise((resolve, reject) => ollamaMock.close((err) => err ? reject(err) : resolve()));
+  }
 
   const reopened = await createCadernoApp({ dataDir: dir, ollama });
   try {

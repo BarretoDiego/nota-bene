@@ -12,6 +12,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/barretodiego/caderno/server-go/internal/pairing"
 )
 
 //go:embed schema.sql
@@ -113,6 +115,7 @@ type actor struct {
 	ID   string
 	Role string
 	Name string
+	User *pairing.PairedUserInfo
 }
 
 const visibleShare = `s.friend_device_id = ? AND s.revoked_at IS NULL AND
