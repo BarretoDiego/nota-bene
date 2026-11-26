@@ -9,8 +9,10 @@ services:
     environment:
       CADERNO_DATA_DIR: /var/lib/caderno
       CADERNO_PORT: "4530"
+    # Dados persistentes: volume nomeado por padrão; para um disco de dados dedicado
+    # defina CADERNO_HOST_DATA_DIR=<SUITE_DATA_ROOT>/caderno no .env (veja .env.example).
     volumes:
-      - caderno-data:/var/lib/caderno
+      - "${CADERNO_HOST_DATA_DIR:-caderno-data}:/var/lib/caderno"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4530/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]

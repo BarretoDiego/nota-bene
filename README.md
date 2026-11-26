@@ -36,6 +36,10 @@ A partir da sessão dona, abra **Pareamento** para gerar o QR de convite e aprov
 
 Para desenvolver o mobile, use `npm --prefix mobile run ios` ou `npm --prefix mobile run android` com a respectiva toolchain instalada. A conexão real usa o módulo TLS nativo do Caderno e precisa de uma build do app. Para abrir direto na demonstração, defina `VITE_DEMO_MODE=1` no build web ou `EXPO_PUBLIC_DEMO_MODE=1` na execução/build Expo. O perfil EAS `store-review-demo` já define a variável do mobile.
 
+## Armazenamento
+
+`CADERNO_DATA_DIR` concentra o cofre Markdown (`vault/`), anexos (`attachments/`), `caderno.db` e `devices.json`. Em disco de dados dedicado, siga a convenção da suite (`docs/storage-layout.md` no workspace): `CADERNO_DATA_DIR=<SUITE_DATA_ROOT>/caderno` na execução nativa/systemd, ou `CADERNO_HOST_DATA_DIR=<SUITE_DATA_ROOT>/caderno` no Docker Compose (vazio mantém o volume nomeado). A unit systemd usa `ProtectSystem=strict` e `ProtectHome=yes`: inclua o novo diretório em `ReadWritePaths` com um drop-in (`systemctl edit caderno`).
+
 ## Homelab
 
 Em Linux, escolha `docker compose up -d --build` ou a [unit systemd](deploy/caderno.service). O Compose usa a rede do host para manter o Hub no loopback e acessar a instância local do Ollama. O volume `caderno-data` guarda o vault, SQLite, anexos e os hashes dos aparelhos. Para systemd, instale o build e as dependências de produção em `/opt/caderno` e configure `/etc/caderno.env` a partir de [.env.example](.env.example), com caminho de dados absoluto. Inclua o volume inteiro no backup para preservar o histórico de sync e os anexos.
