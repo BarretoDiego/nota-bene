@@ -18,11 +18,13 @@ import (
 )
 
 type Config struct {
-	Port          string
-	DataDir       string
-	OllamaURL     string
-	OllamaEnabled bool
-	OllamaTimeout time.Duration
+	Port               string
+	DataDir            string
+	OllamaURL          string
+	OllamaEnabled      bool
+	OllamaTimeout      time.Duration
+	BodyLimit          int64
+	MaxAttachmentBytes int64
 }
 
 func ConfigFromEnv() Config {
@@ -30,13 +32,16 @@ func ConfigFromEnv() Config {
 	if err != nil || timeout <= 0 {
 		timeout = 8000
 	}
+	maxMB, _ := strconv.ParseFloat(env("CADERNO_MAX_ATTACHMENT_MB", "25"), 64)
 	enabled := strings.ToLower(env("OLLAMA_ENABLED", "true"))
 	return Config{
-		Port:          env("CADERNO_PORT", "4530"),
-		DataDir:       env("CADERNO_DATA_DIR", "./data"),
-		OllamaURL:     strings.TrimRight(env("OLLAMA_URL", "http://127.0.0.1:11434"), "/"),
-		OllamaEnabled: enabled != "false" && enabled != "0",
-		OllamaTimeout: time.Duration(timeout) * time.Millisecond,
+		MaxAttachmentBytes: int64(max(maxMB, 1) * 1024 * 1024),
+		BodyLimit:          max(int64(max(maxMB, 1)*1.4*1024*1024), 16*1024*1024),
+		Port:               env("CADERNO_PORT", "4530"),
+		DataDir:            env("CADERNO_DATA_DIR", "./data"),
+		OllamaURL:          strings.TrimRight(env("OLLAMA_URL", "http://127.0.0.1:11434"), "/"),
+		OllamaEnabled:      enabled != "false" && enabled != "0",
+		OllamaTimeout:      time.Duration(timeout) * time.Millisecond,
 	}
 }
 
@@ -48,9 +53,11 @@ func env(key, fallback string) string {
 }
 
 type handler struct {
-	store         *store
-	devicesFile   string
-	ollamaEnabled bool
+	maxAttachmentBytes int64
+	store              *store
+	devicesFile        string
+	ollamaEnabled      bool
+	bodyLimit          int64
 }
 
 func New(ctx context.Context, config Config) (http.Handler, func() error, error) {
@@ -58,7 +65,7 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	app := &handler{s, filepath.Join(config.DataDir, "devices.json"), config.OllamaEnabled}
+	app := &handler{store: s, devicesFile: filepath.Join(config.DataDir, "devices.json"), ollamaEnabled: config.OllamaEnabled, bodyLimit: config.BodyLimit, maxAttachmentBytes: config.MaxAttachmentBytes}
 	start := time.Now()
 	client := &http.Client{Timeout: min(config.OllamaTimeout, 2500*time.Millisecond)}
 	mux := http.NewServeMux()
@@ -84,13 +91,22 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 		}
 		return err
 	}))
+	mux.HandleFunc("POST /v1/notebooks", app.auth(app.createNotebook))
 	mux.HandleFunc("GET /v1/notes", app.auth(app.listNotes))
 	mux.HandleFunc("GET /v1/notes/{id}", app.auth(app.getNote))
+	mux.HandleFunc("POST /v1/notes", app.auth(app.createNote))
+	mux.HandleFunc("PUT /v1/notes/{id}", app.auth(app.changeNote))
+	mux.HandleFunc("DELETE /v1/notes/{id}", app.auth(app.changeNote))
 	mux.HandleFunc("GET /v1/sync/changes", app.auth(app.changes))
+	mux.HandleFunc("POST /v1/sync/push", app.auth(app.push))
+	mux.HandleFunc("POST /v1/notes/{id}/tasks/toggle", app.auth(app.toggleTask))
 	mux.HandleFunc("GET /v1/tags", app.auth(app.listTags))
 	mux.HandleFunc("GET /v1/tasks", app.auth(app.listTasks))
 	mux.HandleFunc("GET /v1/attachments/{id}", app.auth(app.download))
 	mux.HandleFunc("GET /v1/shares", app.auth(app.listShares))
+	mux.HandleFunc("POST /v1/shares", app.auth(app.createShare))
+	mux.HandleFunc("DELETE /v1/shares/{id}", app.auth(app.revokeShare))
+	mux.HandleFunc("POST /v1/notes/{id}/attachments", app.auth(app.addAttachment))
 	mux.HandleFunc("GET /v1/search", app.auth(app.search))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
@@ -143,6 +159,7 @@ func (h *handler) authenticate(token string) actor {
 	var paired struct {
 		Devices []struct {
 			ID        string `json:"id"`
+			Name      string `json:"name"`
 			Role      string `json:"role"`
 			TokenHash string `json:"tokenHash"`
 		} `json:"devices"`
@@ -157,7 +174,7 @@ func (h *handler) authenticate(token string) actor {
 		}
 		expected, err := hex.DecodeString(device.TokenHash)
 		if err == nil && subtle.ConstantTimeCompare(hash[:], expected) == 1 {
-			return actor{ID: device.ID, Role: device.Role}
+			return actor{ID: device.ID, Role: device.Role, Name: device.Name}
 		}
 	}
 	return actor{}

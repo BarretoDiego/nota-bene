@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -17,7 +18,9 @@ import (
 var schema string
 
 type store struct {
-	db *sql.DB
+	db        *sql.DB
+	dataDir   string
+	mutations sync.Mutex
 }
 
 func openStore(ctx context.Context, dataDir string) (*store, error) {
@@ -30,7 +33,7 @@ func openStore(ctx context.Context, dataDir string) (*store, error) {
 			return nil, err
 		}
 	}
-	query := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)"}}
+	query := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)"}, "_txlock": {"immediate"}}
 	dsn := url.URL{Scheme: "file", Path: filepath.Join(path, "caderno.db"), RawQuery: query.Encode()}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
@@ -41,7 +44,12 @@ func openStore(ctx context.Context, dataDir string) (*store, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize caderno.db: %w", err)
 	}
-	return &store{db: db}, nil
+	s := &store{db: db, dataDir: path}
+	if err := s.drainFiles(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 func initialize(ctx context.Context, db *sql.DB) error {
@@ -53,7 +61,7 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
+	if _, err := tx.ExecContext(ctx, schema+fileQueueSchema); err != nil {
 		return err
 	}
 	now := timestamp()
@@ -76,11 +84,15 @@ func timestamp() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
+type queryable interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 type scanner interface {
 	Scan(...any) error
 }
 
-func collect[T any](ctx context.Context, db *sql.DB, scan func(scanner) (T, error), query string, args ...any) ([]T, error) {
+func collect[T any](ctx context.Context, db queryable, scan func(scanner) (T, error), query string, args ...any) ([]T, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -100,6 +112,7 @@ func collect[T any](ctx context.Context, db *sql.DB, scan func(scanner) (T, erro
 type actor struct {
 	ID   string
 	Role string
+	Name string
 }
 
 const visibleShare = `s.friend_device_id = ? AND s.revoked_at IS NULL AND

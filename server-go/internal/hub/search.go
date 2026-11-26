@@ -86,7 +86,8 @@ func (s *store) searchFTS(ctx context.Context, a actor, raw, notebookID, tag str
 			params = append(append(params, args...), limit*2)
 			rows, err := collect(ctx, s.db, func(row scanner) (ranked, error) {
 				var item ranked
-				item.Note, err = scanNote(extendedScanner{row, []any{&item.Snippet, &item.Allowed}})
+				n, err := scanNote(extendedScanner{row, []any{&item.Snippet, &item.Allowed}})
+				item.Note = n
 				return item, err
 			}, "SELECT "+noteColumns+`, snippet(notes_fts, 2, '<mark>', '</mark>', '…', 24), (`+visible+`)
 				FROM notes_fts JOIN notes n ON n.id=notes_fts.note_id
@@ -119,7 +120,7 @@ func (s *store) searchFTS(ctx context.Context, a actor, raw, notebookID, tag str
 	}
 	for i := range hits {
 		item := &hits[i]
-		if err := s.hydrate(ctx, a, &item.Note, false); err != nil {
+		if err := hydrate(ctx, s.db, a, &item.Note, false); err != nil {
 			return nil, err
 		}
 		if item.Snippet == "" {

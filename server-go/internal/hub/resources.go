@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,7 +103,7 @@ func (h *handler) download(w http.ResponseWriter, r *http.Request, a actor) erro
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+strings.ReplaceAll(url.QueryEscape(filename), "+", "%20"))
 	w.WriteHeader(http.StatusOK)
 	// Once headers are sent, an interrupted file transfer cannot be replaced by JSON.
 	_, _ = io.Copy(w, f)

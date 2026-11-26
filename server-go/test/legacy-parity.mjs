@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -94,4 +94,103 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
     assert.equal((await res.json()).notes.length, 3);
   });
   assert.deepEqual(readFileSync(vaultFile), markdown);
+  const authorized = async (origin, path, method = "GET", data, device = owner) => {
+    const res = await fetch(origin + path, {
+      method,
+      headers: { Authorization: `Bearer ${device.token}`, "Content-Type": "application/json" },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  const pending = {
+    mutations: [{
+      id: "pending-file", op: "upsert", noteId: "pending-note", baseVersion: 0,
+      notebookId: "nb_projects", title: "Recuperação de arquivo", body: "Reabertura",
+    }],
+  };
+  let written;
+  await withCandidate(async (origin) => {
+    const newNotebook = (await authorized(origin, "/v1/notebooks", "POST", { name: "Reuniões" })).body.notebook;
+    assert.equal(newNotebook.slug, "reunioes");
+    const patch = {
+      id: "migration-fixture", title: "Versão Go",
+      body: "- [ ] Teste !alta @2030-09-11\n#verificação [[Café]]", notebookId: newNotebook.id,
+    };
+    const created = await authorized(origin, "/v1/notes", "POST", patch);
+    assert.equal(created.status, 201);
+    written = created.body.note;
+    assert.equal(written.tasks[0].dueDate, "2030-09-11");
+    assert.equal(written.tasks[0].priority, "high");
+    assert.equal(written.links[0].targetNoteId, shared.id);
+
+    const denied = await authorized(origin, `/v1/notes/${written.id}`, "PUT", { title: "Negado" }, friend);
+    assert.equal(denied.status, 403);
+    const granted = await authorized(origin, "/v1/shares", "POST", {
+      resourceType: "note", resourceId: written.id, friendDeviceId: friend.device.id, permission: "write",
+    });
+    assert.equal(granted.status, 201);
+    const toggled = await authorized(origin, `/v1/notes/${written.id}/tasks/toggle`, "POST", { lineIndex: 0 }, friend);
+    assert.equal(toggled.status, 200);
+    assert.equal(toggled.body.note.tasks[0].completed, true);
+
+    const attachment = await authorized(origin, `/v1/notes/${written.id}/attachments`, "POST", {
+      filename: "café.txt", dataBase64: Buffer.from("Gerado em Go").toString("base64"),
+    }, friend);
+    assert.equal(attachment.status, 201);
+    assert.equal(attachment.body.attachment.filename, "caf_.txt");
+    const conflict = await authorized(origin, `/v1/notes/${written.id}`, "PUT", { title: "Desatualizado", baseVersion: 1 }, friend);
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.conflictCopy.conflictOf, written.id);
+    assert.equal((await authorized(origin, `/v1/notes/${conflict.body.conflictCopy.id}`, "GET", undefined, friend)).status, 200);
+
+    const mutation = {
+      mutations: [{ id: "same-sync", op: "upsert", noteId: written.id, baseVersion: 2, title: "Atualizada" }],
+    };
+    const priorPath = written.filePath;
+    const requests = await Promise.all(Array.from({ length: 8 }, () => authorized(origin, "/v1/sync/push", "POST", mutation)));
+    for (const request of requests) {
+      assert.equal(request.status, 200);
+      assert.deepEqual(request.body, requests[0].body);
+    }
+    written = requests[0].body.results[0].note;
+    assert.equal(written.version, 3);
+    assert.equal(written.title, "Atualizada");
+    assert.equal(existsSync(join(dir, "vault", priorPath)), false);
+    assert.equal(existsSync(join(dir, "vault", written.filePath)), true);
+    assert.equal((await authorized(origin, `/v1/shares/${granted.body.share.id}`, "DELETE")).status, 200);
+    assert.equal((await authorized(origin, `/v1/notes/${written.id}`, "GET", undefined, friend)).status, 404);
+
+    const blocker = join(dir, "vault", "projetos");
+    writeFileSync(blocker, "block the outbox temporarily");
+    assert.equal((await authorized(origin, "/v1/sync/push", "POST", pending)).status, 500);
+    rmSync(blocker);
+  });
+
+  await withCandidate(async (origin) => {
+    const recovered = await authorized(origin, "/v1/sync/push", "POST", pending);
+    assert.equal(recovered.status, 200);
+    const n = recovered.body.results[0].note;
+    assert.equal(n.version, 1);
+    assert.match(readFileSync(join(dir, "vault", n.filePath), "utf8"), /Reabertura/);
+    const stale = await authorized(origin, `/v1/notes/${n.id}?baseVersion=0`, "DELETE");
+    assert.equal(stale.status, 409);
+    assert.equal((await authorized(origin, `/v1/notes/${n.id}?baseVersion=1`, "DELETE")).status, 200);
+    assert.equal(existsSync(join(dir, "vault", n.filePath)), false);
+    const changes = await authorized(origin, `/v1/sync/changes?since=${n.seq}`);
+    assert.equal(changes.body.changes.find((change) => change.id === n.id).version, 2);
+  });
+
+  const reopened = await createCadernoApp({ dataDir: dir, ollama });
+  try {
+    const original = reopened.store.getNoteById(actor, written.id);
+    assert.equal(original.title, written.title);
+    assert.equal(original.version, written.version);
+    assert.equal(original.tasks[0].completed, true);
+    assert.equal(original.attachments.length, 1);
+    assert.equal(reopened.store.getNoteById(actor, "pending-note"), null);
+    assert.equal(reopened.store.searchFts(actor, "atualizada")[0].note.id, written.id);
+  } finally {
+    await reopened.close();
+  }
+
 });

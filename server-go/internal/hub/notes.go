@@ -87,14 +87,14 @@ func scanTask(row scanner) (task, error) {
 	return t, err
 }
 
-func (s *store) hydrate(ctx context.Context, a actor, n *note, includeBacklinks bool) error {
+func hydrate(ctx context.Context, db queryable, a actor, n *note, includeBacklinks bool) error {
 	var err error
-	n.Tags, err = collect(ctx, s.db, scanString, "SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag ASC", n.ID)
+	n.Tags, err = collect(ctx, db, scanString, "SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag ASC", n.ID)
 	if err != nil {
 		return err
 	}
 	visible, args := visibility(a, "target")
-	n.Links, err = collect(ctx, s.db, func(row scanner) (link, error) {
+	n.Links, err = collect(ctx, db, func(row scanner) (link, error) {
 		var l link
 		err := row.Scan(&l.TargetTitle, &l.TargetNoteID)
 		return l, err
@@ -104,12 +104,12 @@ func (s *store) hydrate(ctx context.Context, a actor, n *note, includeBacklinks 
 	if err != nil {
 		return err
 	}
-	n.Tasks, err = collect(ctx, s.db, scanTask, `SELECT id, note_id, ?, ?, line_index, text, completed, due_date, priority
+	n.Tasks, err = collect(ctx, db, scanTask, `SELECT id, note_id, ?, ?, line_index, text, completed, due_date, priority
 		FROM note_tasks WHERE note_id=? ORDER BY line_index ASC`, n.Title, n.NotebookID, n.ID)
 	if err != nil {
 		return err
 	}
-	n.Attachments, err = collect(ctx, s.db, func(row scanner) (attachment, error) {
+	n.Attachments, err = collect(ctx, db, func(row scanner) (attachment, error) {
 		var a attachment
 		err := row.Scan(&a.ID, &a.NoteID, &a.Filename, &a.MimeType, &a.SizeBytes, &a.SHA256, &a.CreatedAt)
 		return a, err
@@ -120,7 +120,7 @@ func (s *store) hydrate(ctx context.Context, a actor, n *note, includeBacklinks 
 	}
 
 	visible, args = visibility(a, "n")
-	items, err := collect(ctx, s.db, func(row scanner) (backlink, error) {
+	items, err := collect(ctx, db, func(row scanner) (backlink, error) {
 		var b backlink
 		err := row.Scan(&b.SourceNoteID, &b.SourceTitle, &b.Excerpt)
 		b.Excerpt = strings.Join(strings.Fields(prefix(b.Excerpt, 140)), " ")
@@ -174,7 +174,7 @@ func (h *handler) listNotes(w http.ResponseWriter, r *http.Request, a actor) err
 		return err
 	}
 	for i := range notes {
-		if err := h.store.hydrate(ctx, a, &notes[i], false); err != nil {
+		if err := hydrate(ctx, h.store.db, a, &notes[i], false); err != nil {
 			return err
 		}
 	}
@@ -194,7 +194,7 @@ func (h *handler) getNote(w http.ResponseWriter, r *http.Request, a actor) error
 	if err != nil {
 		return err
 	}
-	if err := h.store.hydrate(ctx, a, &n, true); err != nil {
+	if err := hydrate(ctx, h.store.db, a, &n, true); err != nil {
 		return err
 	}
 	writeJSON(w, 200, map[string]any{"note": n})
@@ -241,7 +241,7 @@ func (h *handler) changes(w http.ResponseWriter, r *http.Request, a actor) error
 	for _, row := range rows {
 		cursor = row.Seq
 		if row.Allowed {
-			if err := h.store.hydrate(ctx, a, &row.note, false); err != nil {
+			if err := hydrate(ctx, h.store.db, a, &row.note, false); err != nil {
 				return err
 			}
 			changes = append(changes, row.note)
