@@ -13,7 +13,7 @@ services:
       - caderno-data:/var/lib/caderno
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4530/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      test: ["CMD", "/usr/local/bin/caderno", "healthcheck"]
       interval: 30s
       timeout: 12s
       retries: 3

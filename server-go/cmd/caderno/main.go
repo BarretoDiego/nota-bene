@@ -3,14 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/barretodiego/caderno/server-go/internal/hub"
+	"github.com/joho/godotenv"
 )
 
 func main() {
@@ -20,9 +23,18 @@ func main() {
 }
 
 func run() error {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("load .env: %w", err)
+	}
+	config := hub.ConfigFromEnv()
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		return checkHealth(config.Port)
+	}
+	if len(os.Args) != 1 {
+		return errors.New("usage: caderno [healthcheck]")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	config := hub.ConfigFromEnv()
 	handler, closeStore, err := hub.New(ctx, config)
 	if err != nil {
 		return err
@@ -35,7 +47,7 @@ func run() error {
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.Serve(listener) }()
-	log.Printf("Caderno Hub Go candidate listening on http://%s", listener.Addr())
+	log.Printf("Caderno Hub listening on http://%s", listener.Addr())
 	select {
 	case err := <-stopped:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -47,4 +59,17 @@ func run() error {
 		defer cancel()
 		return server.Shutdown(shutdown)
 	}
+}
+
+func checkHealth(port string) error {
+	client := &http.Client{Timeout: 10 * time.Second}
+	res, err := client.Get("http://" + net.JoinHostPort("127.0.0.1", port) + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthz: %s", res.Status)
+	}
+	return nil
 }

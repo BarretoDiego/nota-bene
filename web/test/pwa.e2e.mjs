@@ -7,18 +7,15 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import { chromium } from "playwright";
-import { createCadernoApp } from "../../server/dist/app.js";
+import { startHub } from "../../scripts/local-hub.mjs";
 
 test("PWA registra o shell, edita offline e sincroniza a alteração em outro navegador via SSE", { timeout: 30_000 }, async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "caderno-pwa-"));
-  const app = await createCadernoApp({
-    dataDir,
-    webDistDir: fileURLToPath(new URL("../dist/", import.meta.url)),
-    ollama: { enabled: false, url: "http://127.0.0.1:11434", embedModel: "", chatModel: "", timeoutMs: 500 },
-  });
+  let app;
   let browser;
   try {
-    const address = await app.app.listen({ host: "127.0.0.1", port: 0 });
+    app = await startHub(dataDir, fileURLToPath(new URL("../dist/", import.meta.url)));
+    const { address } = app;
     browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
     const pageErrors = [];
     const connect = async (viewport) => {
@@ -75,7 +72,7 @@ test("PWA registra o shell, edita offline e sincroniza a alteração em outro na
     assert.deepEqual(pageErrors.map(String), []);
   } finally {
     await browser?.close();
-    await app.close();
+    await app?.close();
     await rm(dataDir, { recursive: true, force: true });
   }
 });
@@ -90,12 +87,8 @@ test("VITE_DEMO_MODE=1 abre a demonstração offline sem chamar a API do Hub", {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
       env: { ...process.env, VITE_DEMO_MODE: "1" },
     });
-    app = await createCadernoApp({
-      dataDir,
-      webDistDir,
-      ollama: { enabled: false, url: "http://127.0.0.1:11434", embedModel: "", chatModel: "", timeoutMs: 500 },
-    });
-    const address = await app.app.listen({ host: "127.0.0.1", port: 0 });
+    app = await startHub(dataDir, webDistDir);
+    const { address } = app;
     browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
     const context = await browser.newContext({ serviceWorkers: "block" });
     const calls = [];

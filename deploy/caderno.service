@@ -9,7 +9,7 @@ StateDirectory=caderno
 StateDirectoryMode=0700
 WorkingDirectory=/opt/caderno
 EnvironmentFile=-/etc/caderno.env
-ExecStart=/usr/bin/node /opt/caderno/server/dist/index.js
+ExecStart=/opt/caderno/server-go/dist/caderno
 Environment=CADERNO_DATA_DIR=/var/lib/caderno
 Restart=on-failure
 UMask=0077
