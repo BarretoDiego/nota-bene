@@ -53,6 +53,8 @@ func env(key, fallback string) string {
 }
 
 type handler struct {
+	done               <-chan struct{}
+	events             eventBus
 	maxAttachmentBytes int64
 	store              *store
 	devicesFile        string
@@ -65,7 +67,7 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	app := &handler{store: s, devicesFile: filepath.Join(config.DataDir, "devices.json"), ollamaEnabled: config.OllamaEnabled, bodyLimit: config.BodyLimit, maxAttachmentBytes: config.MaxAttachmentBytes}
+	app := &handler{done: ctx.Done(), events: eventBus{listeners: make(map[chan event]actor)}, store: s, devicesFile: filepath.Join(config.DataDir, "devices.json"), ollamaEnabled: config.OllamaEnabled, bodyLimit: config.BodyLimit, maxAttachmentBytes: config.MaxAttachmentBytes}
 	start := time.Now()
 	client := &http.Client{Timeout: min(config.OllamaTimeout, 2500*time.Millisecond)}
 	mux := http.NewServeMux()
@@ -108,6 +110,13 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	mux.HandleFunc("DELETE /v1/shares/{id}", app.auth(app.revokeShare))
 	mux.HandleFunc("POST /v1/notes/{id}/attachments", app.auth(app.addAttachment))
 	mux.HandleFunc("GET /v1/search", app.auth(app.search))
+	mux.HandleFunc("GET /v1/events", app.auth(app.subscribe))
+	mux.HandleFunc("POST /v1/capture/voice", app.auth(func(w http.ResponseWriter, r *http.Request, a actor) error {
+		return app.capture(w, r, a, true)
+	}))
+	mux.HandleFunc("POST /v1/capture/quick", app.auth(func(w http.ResponseWriter, r *http.Request, a actor) error {
+		return app.capture(w, r, a, false)
+	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			w.Header().Set("Cache-Control", "no-store")

@@ -125,6 +125,7 @@ func (h *handler) createShare(w http.ResponseWriter, r *http.Request, a actor) e
 		return nil
 	})
 	if err == nil {
+		h.events.publish(event{Kind: "share.updated", Timestamp: item.CreatedAt, Audience: item.FriendDeviceID, Data: item})
 		writeJSON(w, 201, map[string]any{"share": item})
 	}
 	return err
@@ -136,11 +137,13 @@ func (h *handler) revokeShare(w http.ResponseWriter, r *http.Request, a actor) e
 		return nil
 	}
 	ctx := r.Context()
+	var audience string
 	err := h.store.mutate(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, "UPDATE shares SET revoked_at=? WHERE id=? AND revoked_at IS NULL RETURNING id",
-			timestamp(), r.PathValue("id")).Scan(new(string))
+		return tx.QueryRowContext(ctx, "UPDATE shares SET revoked_at=? WHERE id=? AND revoked_at IS NULL RETURNING friend_device_id",
+			timestamp(), r.PathValue("id")).Scan(&audience)
 	})
 	if err == nil {
+		h.events.publish(event{Kind: "share.updated", Timestamp: timestamp(), Audience: audience})
 		writeJSON(w, 200, map[string]any{"ok": true})
 	}
 	return err

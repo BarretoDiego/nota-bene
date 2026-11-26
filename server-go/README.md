@@ -2,7 +2,7 @@
 
 Candidato de migração com SQLite WAL + FTS5 compatível com o Hub Node.
 Implementa saúde, cadernos, notas, backlinks, anexos, tarefas, tags,
-compartilhamentos, busca FTS, paginação delta e recebimento idempotente das
+compartilhamentos, busca FTS, paginação delta, eventos SSE, captura de voz e rápida e recebimento idempotente das
 mutações. O SQLite registra as alterações de arquivos junto com a mutação e
 reprocessa operações pendentes ao reabrir.
 
@@ -22,7 +22,7 @@ CADERNO_DATA_DIR=/caminho/para/copia-do-data CADERNO_PORT=0 OLLAMA_ENABLED=false
 ```
 
 O log mostra a porta selecionada para o listener local. A configuração normal
-do Hub ainda usa o servidor Node. O corte depende da paridade em captura, reindexação, pareamento, eventos,
-descoberta, PWA e integração semântica com Ollama. Use apenas uma instância por
+do Hub ainda usa o servidor Node. O corte depende da paridade em reindexação, pareamento, descoberta, PWA e
+integração semântica com Ollama. Use apenas uma instância por
 diretório durante a migração e conclua o reprocessamento dos arquivos antes
 de reabrir a cópia no servidor Node.

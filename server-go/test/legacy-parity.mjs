@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCadernoApp } from "../../server/src/app.ts";
+import { parseCaptureInput } from "../../server/src/capture.ts";
 
 test("Go reads a legacy SQLite vault and serves the same authorized resources", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "nota-bene-go-"));
@@ -109,7 +110,36 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
     }],
   };
   let written;
+  const eventStream = (origin, device) => fetch(origin + "/v1/events?wait=1", {
+    headers: { Authorization: `Bearer ${device.token}` }, signal: AbortSignal.timeout(5000),
+  });
+  const validateEvent = async (stream, type, isFriend) => {
+    assert.equal(stream.status, 200);
+    assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+    const event = await stream.text();
+    assert.match(event, new RegExp(`event: ${type}\n`));
+    const data = JSON.parse(event.match(/data: (.+)/)[1]);
+    if (isFriend) {
+      assert.deepEqual(Object.keys(data).sort(), ["timestamp", "type"]);
+      assert.doesNotMatch(event, /^id:/m);
+    }
+    return data;
+  };
   await withCandidate(async (origin) => {
+    const captureText = "Sobre Segredo. Lembrar de revisar amanhã; enviar relatório #equipe. Tag projeto.";
+    const capture = parseCaptureInput({ text: captureText, mode: "voice",
+      existingTitles: [hidden, shared, backlink].map(({ id, title, slug }) => ({ id, title, slug })),
+    });
+    const watchingCapture = await eventStream(origin, owner);
+    const captured = await authorized(origin, "/v1/capture/voice", "POST", { text: captureText });
+    assert.equal(captured.status, 201);
+    assert.equal(captured.body.note.source, "dita-voice");
+    assert.equal(captured.body.note.title, capture.title);
+    assert.equal(captured.body.note.body, capture.body);
+    assert.deepEqual(captured.body.extracted, { tags: capture.tags, linkedTitles: capture.linkedTitles, tasksCount: capture.extractedTasksCount });
+    const captureEvent = await validateEvent(watchingCapture, "capture.created", false);
+    assert.equal(captureEvent.noteId, captured.body.note.id);
+
     const newNotebook = (await authorized(origin, "/v1/notebooks", "POST", { name: "Reuniões" })).body.notebook;
     assert.equal(newNotebook.slug, "reunioes");
     const patch = {
@@ -125,10 +155,12 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
 
     const denied = await authorized(origin, `/v1/notes/${written.id}`, "PUT", { title: "Negado" }, friend);
     assert.equal(denied.status, 403);
+    const watchingShare = await eventStream(origin, friend);
     const granted = await authorized(origin, "/v1/shares", "POST", {
       resourceType: "note", resourceId: written.id, friendDeviceId: friend.device.id, permission: "write",
     });
     assert.equal(granted.status, 201);
+    await validateEvent(watchingShare, "share.updated", true);
     const toggled = await authorized(origin, `/v1/notes/${written.id}/tasks/toggle`, "POST", { lineIndex: 0 }, friend);
     assert.equal(toggled.status, 200);
     assert.equal(toggled.body.note.tasks[0].completed, true);

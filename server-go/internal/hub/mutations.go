@@ -399,6 +399,7 @@ func (h *handler) createNote(w http.ResponseWriter, r *http.Request, a actor) er
 	if err != nil {
 		return err
 	}
+	h.events.publish(noteEvent("note.upserted", &n, n))
 	writeJSON(w, 201, map[string]any{"note": n})
 	return nil
 }
@@ -426,6 +427,7 @@ func (h *handler) changeNote(w http.ResponseWriter, r *http.Request, a actor) er
 	}); err != nil {
 		return err
 	}
+	h.announceMutation(res, false)
 	switch res.Status {
 	case "not_found":
 		return sql.ErrNoRows
@@ -489,6 +491,9 @@ func (h *handler) push(w http.ResponseWriter, r *http.Request, a actor) error {
 	})
 	if err != nil {
 		return err
+	}
+	for _, result := range results {
+		h.announceMutation(result, true)
 	}
 	writeJSON(w, 200, map[string]any{"cursor": seq, "results": results})
 	return nil
@@ -579,6 +584,7 @@ func (h *handler) createNotebook(w http.ResponseWriter, r *http.Request, a actor
 	}); err != nil {
 		return err
 	}
+	h.events.publish(event{Kind: "notebook.updated", NotebookID: nb.ID, Timestamp: timestamp(), Data: nb})
 	writeJSON(w, 201, map[string]any{"notebook": nb})
 	return nil
 }
@@ -629,6 +635,7 @@ func (h *handler) toggleTask(w http.ResponseWriter, r *http.Request, a actor) er
 		return nil
 	}
 	if err == nil {
+		h.events.publish(noteEvent("task.toggled", &n, n))
 		writeJSON(w, 200, map[string]any{"note": n})
 	}
 	return err
