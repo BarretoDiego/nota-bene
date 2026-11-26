@@ -564,22 +564,8 @@ func (h *handler) createNotebook(w http.ResponseWriter, r *http.Request, a actor
 	var nb notebook
 	ctx := r.Context()
 	if err := h.store.mutate(ctx, func(tx *sql.Tx) error {
-		base := slugify(name)
-		now := timestamp()
-		nb = notebook{ID: newID("nb_", 12), Slug: base, Name: name, Icon: value(payload.Icon, "book"), Color: value(payload.Color, "stone"),
-			CreatedAt: now, UpdatedAt: now}
-		for i := 2; ; i++ {
-			var used bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM notebooks WHERE slug=?)", nb.Slug).Scan(&used); err != nil {
-				return err
-			}
-			if !used {
-				break
-			}
-			nb.Slug = base + "-" + strconv.Itoa(i)
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO notebooks(id,slug,name,icon,color,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?)`, nb.ID, nb.Slug, nb.Name, nb.Icon, nb.Color, nb.CreatedAt, nb.UpdatedAt)
+		var err error
+		nb, err = insertNotebook(ctx, tx, name, value(payload.Icon, "book"), value(payload.Color, "stone"))
 		return err
 	}); err != nil {
 		return err
@@ -639,4 +625,24 @@ func (h *handler) toggleTask(w http.ResponseWriter, r *http.Request, a actor) er
 		writeJSON(w, 200, map[string]any{"note": n})
 	}
 	return err
+}
+
+func insertNotebook(ctx context.Context, tx *sql.Tx, name, icon, color string) (notebook, error) {
+	base := slugify(name)
+	now := timestamp()
+	nb := notebook{ID: newID("nb_", 12), Slug: base, Name: name, Icon: icon, Color: color,
+		CreatedAt: now, UpdatedAt: now}
+	for i := 2; ; i++ {
+		var used bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM notebooks WHERE slug=?)", nb.Slug).Scan(&used); err != nil {
+			return nb, err
+		}
+		if !used {
+			break
+		}
+		nb.Slug = base + "-" + strconv.Itoa(i)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO notebooks(id,slug,name,icon,color,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?)`, nb.ID, nb.Slug, nb.Name, nb.Icon, nb.Color, nb.CreatedAt, nb.UpdatedAt)
+	return nb, err
 }

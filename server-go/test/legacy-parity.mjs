@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,6 +12,10 @@ import { parseCaptureInput } from "../../server/src/capture.ts";
 test("Go reads a legacy SQLite vault and serves the same authorized resources", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "nota-bene-go-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const web = join(dir, "web-fixture");
+  mkdirSync(web);
+  writeFileSync(join(web, "index.html"), "<title>Nota Bene</title>");
+  writeFileSync(join(web, "asset.js"), "export {}; ");
   const bin = join(dir, "caderno");
   execFileSync("go", ["build", "-o", bin, "./cmd/caderno"], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -64,7 +68,7 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
   const markdown = readFileSync(vaultFile);
   const withCandidate = async (validate) => {
     const child = spawn(bin, [], {
-      env: { ...process.env, CADERNO_DATA_DIR: dir, CADERNO_PORT: "0", OLLAMA_ENABLED: "false" },
+      env: { ...process.env, CADERNO_DATA_DIR: dir, CADERNO_PORT: "0", OLLAMA_ENABLED: "false", CADERNO_WEB_DIST_DIR: web },
     });
     const exit = once(child, "exit");
     try {
@@ -208,6 +212,23 @@ test("Go reads a legacy SQLite vault and serves the same authorized resources", 
     assert.equal(stale.status, 409);
     assert.equal((await authorized(origin, `/v1/notes/${n.id}?baseVersion=1`, "DELETE")).status, 200);
     assert.equal(existsSync(join(dir, "vault", n.filePath)), false);
+    for (const [path, expected] of [["/notebooks", "<title>Nota Bene</title>"], ["/asset.js", "export {}; "]]) {
+      assert.equal(await (await fetch(origin + path)).text(), expected);
+    }
+    assert.equal((await fetch(origin + "/v1/unknown")).status, 404);
+    const source = join(dir, "vault", "caixa-de-entrada", "arquivo-solto.md");
+    writeFileSync(source, "Nota externa com âmbar.\n");
+    const deny = await fetch(origin + "/v1/admin/reindex", {
+      method: "POST", headers: { Origin: "https://other.example" },
+    });
+    assert.equal(deny.status, 403);
+    await authorized(origin, "/v1/admin/reindex", "POST");
+    const countAgain = await authorized(origin, "/v1/admin/reindex", "POST");
+    assert.equal(countAgain.status, 200);
+    assert.equal(countAgain.body.imported, 0);
+    assert.equal((await authorized(origin, "/v1/search?q=ambar&mode=fts")).body.hits.length, 1);
+    assert.equal(readFileSync(source, "utf8"), "Nota externa com âmbar.\n");
+    written = (await authorized(origin, `/v1/notes/${written.id}`)).body.note;
     const changes = await authorized(origin, `/v1/sync/changes?since=${n.seq}`);
     assert.equal(changes.body.changes.find((change) => change.id === n.id).version, 2);
   });

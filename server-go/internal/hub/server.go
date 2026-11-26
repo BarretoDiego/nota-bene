@@ -18,6 +18,7 @@ import (
 )
 
 type Config struct {
+	WebDistDir         string
 	Port               string
 	DataDir            string
 	OllamaURL          string
@@ -35,6 +36,7 @@ func ConfigFromEnv() Config {
 	maxMB, _ := strconv.ParseFloat(env("CADERNO_MAX_ATTACHMENT_MB", "25"), 64)
 	enabled := strings.ToLower(env("OLLAMA_ENABLED", "true"))
 	return Config{
+		WebDistDir:         env("CADERNO_WEB_DIST_DIR", defaultWebDir()),
 		MaxAttachmentBytes: int64(max(maxMB, 1) * 1024 * 1024),
 		BodyLimit:          max(int64(max(maxMB, 1)*1.4*1024*1024), 16*1024*1024),
 		Port:               env("CADERNO_PORT", "4530"),
@@ -71,6 +73,7 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	start := time.Now()
 	client := &http.Client{Timeout: min(config.OllamaTimeout, 2500*time.Millisecond)}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/", staticWeb(config.WebDistDir))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		available := false
 		if config.OllamaEnabled {
@@ -111,6 +114,7 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 	mux.HandleFunc("POST /v1/notes/{id}/attachments", app.auth(app.addAttachment))
 	mux.HandleFunc("GET /v1/search", app.auth(app.search))
 	mux.HandleFunc("GET /v1/events", app.auth(app.subscribe))
+	mux.HandleFunc("POST /v1/admin/reindex", app.requireAdmin(app.reindex))
 	mux.HandleFunc("POST /v1/capture/voice", app.auth(func(w http.ResponseWriter, r *http.Request, a actor) error {
 		return app.capture(w, r, a, true)
 	}))
@@ -137,24 +141,33 @@ func New(ctx context.Context, config Config) (http.Handler, func() error, error)
 
 func (h *handler) auth(next func(http.ResponseWriter, *http.Request, actor) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		header := r.Header.Get("Authorization")
-		var a actor
-		if len(header) >= 7 && strings.EqualFold(header[:7], "Bearer ") {
-			a = h.authenticate(strings.TrimSpace(header[7:]))
-		}
+		a := h.requestActor(r)
 		if a.Role == "" {
 			writeJSON(w, 401, map[string]any{"error": "unauthorized", "message": "Token de aparelho ausente ou inválido"})
 			return
 		}
-		if err := next(w, r, a); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				writeJSON(w, 404, map[string]any{"error": "not_found"})
-				return
-			}
-			log.Printf("Nota Bene request failed: %v", err)
-			writeJSON(w, 500, map[string]any{"error": "internal_error"})
-		}
+		h.writeError(w, next(w, r, a))
 	}
+}
+
+func (h *handler) requestActor(r *http.Request) actor {
+	header := r.Header.Get("Authorization")
+	if len(header) >= 7 && strings.EqualFold(header[:7], "Bearer ") {
+		return h.authenticate(strings.TrimSpace(header[7:]))
+	}
+	return actor{}
+}
+
+func (h *handler) writeError(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, 404, map[string]any{"error": "not_found"})
+		return
+	}
+	log.Printf("Nota Bene request failed: %v", err)
+	writeJSON(w, 500, map[string]any{"error": "internal_error"})
 }
 
 func (h *handler) authenticate(token string) actor {
