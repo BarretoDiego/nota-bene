@@ -13,15 +13,17 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev:server": "node --env-file-if-exists=.env --import tsx --watch server/src/index.ts",
+    "dev:server": "go run ./server-go/cmd/caderno",
     "dev:web": "npm --workspace web run dev",
-    "build": "npm --workspace server run build && npm --workspace web run build",
+    "build": "npm run build:server && npm --workspace web run build",
     "typecheck": "npm --workspace server run typecheck && npm --workspace web run typecheck && npm --prefix mobile run typecheck",
-    "test": "npm --workspace server run test",
+    "test": "go test -race ./server-go/... && npm --workspace server run test && node --import tsx --test server-go/test/legacy-parity.mjs",
     "verify:vector": "npm --workspace server run verify:vector",
     "lint:hygiene": "node scripts/check-hygiene.mjs",
     "build:mobile": "npm --prefix mobile run build",
-    "test:web": "node --test web/test/pwa.e2e.mjs"
+    "test:web": "node --test web/test/pwa.e2e.mjs",
+    "build:server": "go build -trimpath -o server-go/dist/caderno ./server-go/cmd/caderno",
+    "start": "server-go/dist/caderno"
   },
   "devDependencies": {
     "playwright": "^1.65.1"

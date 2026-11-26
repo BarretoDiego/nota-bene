@@ -15,7 +15,7 @@ Todo o código deste repositório é licenciado sob **GNU AGPL-3.0-or-later** ([
 
 ## Desenvolvimento Local
 
-Requisitos: **Node.js >= 22.13** (com `node:sqlite` nativo).
+Requisitos: **Go >= 1.25** para o Hub e **Node.js >= 22.13** para os clientes e a suíte de paridade com o servidor anterior.
 
 ```bash
 npm ci

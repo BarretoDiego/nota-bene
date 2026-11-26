@@ -19,7 +19,7 @@ Alternativa privada, gratuita e open source (**GNU AGPL-3.0-or-later**) ao Googl
 
 ## Desenvolvimento local
 
-Use Node.js 22.13 ou superior. O Hub escuta em `127.0.0.1:4530`.
+Use Go 1.25 ou superior para o Hub e Node.js 22.13 ou superior para compilar a PWA e executar as verificações. O Hub escuta em `127.0.0.1:4530`.
 
 ```bash
 cp .env.example .env
@@ -30,7 +30,7 @@ npm run dev:server
 npm run dev:web
 ```
 
-Abra `http://127.0.0.1:5173` e escolha **Conectar ao Hub Local** para criar o primeiro aparelho dono. Em produção, depois de `npm run build`, o próprio Hub serve a PWA em `http://127.0.0.1:4530`. Em um Homelab remoto, abra essa interface por um túnel SSH local, por exemplo `ssh -N -L 4530:127.0.0.1:4530 homelab`.
+Abra `http://127.0.0.1:5173` e escolha **Conectar ao Hub Local** para criar o primeiro aparelho dono. Depois de `npm run build`, execute `npm start` para iniciar o binário e servir a PWA em `http://127.0.0.1:4530`. Em um Homelab remoto, abra essa interface por um túnel SSH local, por exemplo `ssh -N -L 4530:127.0.0.1:4530 homelab`.
 
 A partir da sessão dona, abra **Pareamento** para gerar o QR de convite e aprovar o código do novo aparelho. Para compartilhar com um amigo, aprove como **Amigo** e conceda leitura ou edição sobre a nota ou o caderno. O amigo vê os itens concedidos ao aparelho dele.
 
@@ -42,7 +42,7 @@ Para desenvolver o mobile, use `npm --prefix mobile run ios` ou `npm --prefix mo
 
 ## Homelab
 
-Em Linux, escolha `docker compose up -d --build` ou a [unit systemd](deploy/caderno.service). O Compose usa a rede do host para manter o Hub no loopback e acessar a instância local do Ollama. O volume `caderno-data` guarda o vault, SQLite, anexos e os hashes dos aparelhos. Para systemd, instale o build e as dependências de produção em `/opt/caderno` e configure `/etc/caderno.env` a partir de [.env.example](.env.example), com caminho de dados absoluto. Inclua o volume inteiro no backup para preservar o histórico de sync e os anexos.
+Em Linux, escolha `docker compose up -d --build` ou a [unit systemd](deploy/caderno.service). O Compose usa a rede do host para manter o Hub no loopback e acessar a instância local do Ollama. O volume `caderno-data` guarda o vault, SQLite, anexos e os hashes dos aparelhos. Para systemd, instale o binário em `/opt/caderno/server-go/dist/caderno`, copie a PWA compilada para `/opt/caderno/web/dist` e configure `/etc/caderno.env` a partir de [.env.example](.env.example), com caminho de dados absoluto. Inclua o volume inteiro no backup para preservar o histórico de sync e os anexos. O Hub Go abre o mesmo SQLite, vault, anexos e cadastro de dispositivos. Faça a troca com o Hub anterior parado e mantenha uma cópia do diretório de dados para rollback.
 
 ### Modo Easy (Tailscale)
 
