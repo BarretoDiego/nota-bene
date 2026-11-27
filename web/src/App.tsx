@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AboutAndPairingModal } from "./components/AboutAndPairingModal";
 import { MarkdownPreview } from "./components/MarkdownPreview";
 import { PairingOnboarding } from "./components/PairingOnboarding";
+import { desktopShell, unpairDesktop } from "./lib/desktopShell";
 import { extractLocalMetadata, slugify, toggleMarkdownTaskLine } from "./lib/markdown";
 import {
   buildLocalCapturedNote,
@@ -1440,6 +1441,11 @@ export function App() {
           activeNote={activeNote}
           onClose={() => setModalTab(null)}
           onDisconnect={() => {
+            if (desktopShell()) {
+              // The shell clears the device token and shows its pairing screen.
+              void unpairDesktop();
+              return;
+            }
             changeSession(null);
             setModalTab(null);
           }}
