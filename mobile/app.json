@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "Caderno",
+    "icon": "./assets/icon.png",
     "slug": "caderno",
     "version": "0.1.0",
     "orientation": "portrait",
@@ -49,6 +50,10 @@
     },
     "android": {
       "package": "dev.barreto.caderno",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#062418"
+      },
       "permissions": [
         "android.permission.CAMERA"
       ]

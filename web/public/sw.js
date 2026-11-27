@@ -1,5 +1,5 @@
-const CACHE_NAME = "caderno-pwa-v2";
-const CORE_ASSETS = ["/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "caderno-pwa-v3";
+const CORE_ASSETS = ["/", "/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
