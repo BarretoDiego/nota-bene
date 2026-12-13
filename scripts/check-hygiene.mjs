@@ -8,8 +8,8 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const FORBIDDEN_PATTERNS = [
-  { name: "Personal Tailscale domain", regex: /sua-tailnet\.ts\.net/gi },
-  { name: "Personal homelab host", regex: /seu-homelab/gi },
+  { name: "Personal Tailscale domain", regex: /tail12345\.ts\.net/gi },
+  { name: "Personal homelab host", regex: /meu-homelab/gi },
   { name: "Tailscale auth key", regex: /tskey-[a-z0-9-]+/gi },
   { name: "GitHub PAT", regex: /ghp_[A-Za-z0-9]{20,}/g },
   { name: "Private key block", regex: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
