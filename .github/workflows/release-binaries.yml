@@ -78,8 +78,47 @@ jobs:
           name: nota-bene-${{ matrix.target }}
           path: dist/nota-bene-${{ matrix.target }}.*
 
-  release:
+  package-macos-dmg:
+    name: Package macOS DMG
     needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nota-bene-macos-arm64
+          path: in
+
+      - name: Build .app bundle and DMG
+        run: |
+          mkdir -p stage/"Nota Bene.app/Contents/MacOS" stage/"Nota Bene.app/Contents/Resources"
+          tar -xzf "in/nota-bene-macos-arm64.tar.gz" -C stage/"Nota Bene.app/Contents/MacOS"
+          chmod +x stage/"Nota Bene.app/Contents/MacOS/nota-bene"
+          cat > stage/"Nota Bene.app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Nota Bene</string>
+            <key>CFBundleDisplayName</key><string>Nota Bene</string>
+            <key>CFBundleIdentifier</key><string>org.selfstream.nota-bene</string>
+            <key>CFBundleExecutable</key><string>nota-bene</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0.0</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+          </dict>
+          </plist>
+          PLIST
+          ln -s /Applications stage/Applications
+          mkdir -p out
+          hdiutil create -volname "Nota Bene" -srcfolder stage -ov -format UDZO "out/nota-bene-macos.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nota-bene-macos-dmg
+          path: out/nota-bene-macos.dmg
+
+  release:
+    needs: [build, package-macos-dmg]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
